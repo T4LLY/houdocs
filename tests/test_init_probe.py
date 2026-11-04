@@ -229,3 +229,24 @@ def test_probe_session_maps_command_failure_to_runtime_probe_error(tmp_path: Pat
 
     assert caught.value.error.code == "runtime_probe_failed"
     assert caught.value.error.detail == "worker failed"
+
+
+@pytest.mark.parametrize(
+    ("requested", "actual"),
+    [("22.0", "22.0.430"), ("22.00", "22.0.430"), ("22.0.0430", "22.0.430")],
+)
+def test_requested_runtime_version_is_compared_numerically(
+    requested: str, actual: str
+) -> None:
+    from houdocs.init.probe import _validate_requested_runtime_version
+
+    _validate_requested_runtime_version(requested, actual)
+
+
+def test_requested_runtime_version_rejects_different_numeric_version() -> None:
+    from houdocs.init.probe import _validate_requested_runtime_version
+
+    with pytest.raises(HouDocsError) as caught:
+        _validate_requested_runtime_version("22.5", "22.0.430")
+
+    assert caught.value.error.code == "houdini_version_mismatch"

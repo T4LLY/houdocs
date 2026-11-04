@@ -263,10 +263,23 @@ def _invalid_runtime_field(location: str, detail: str) -> NoReturn:
 def _validate_requested_runtime_version(requested: str | None, actual: str) -> None:
     if requested is None:
         return
-    requested_parts = requested.split(".")
-    actual_parts = actual.split(".")
-    if actual_parts[: len(requested_parts)] != requested_parts:
+    # Compare numerically so zero-padded requests such as "20.05" match the same
+    # numeric version used for installation selection.
+    requested_parts = _version_parts(requested)
+    actual_parts = _version_parts(actual)
+    if (
+        requested_parts is None
+        or actual_parts is None
+        or actual_parts[: len(requested_parts)] != requested_parts
+    ):
         raise HouDocsError(
             "houdini_version_mismatch",
             f"Requested Houdini {requested}, but runtime reported {actual}.",
         )
+
+
+def _version_parts(value: str) -> tuple[int, ...] | None:
+    try:
+        return tuple(int(part) for part in value.strip().split("."))
+    except ValueError:
+        return None

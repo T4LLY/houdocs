@@ -349,3 +349,26 @@ def test_hash_only_section_name_does_not_match_anonymous_section(tmp_path: Path)
     repository.insert_document(document, [section])
 
     assert repository.sections_matching("doc", "#") == []
+
+
+def test_paths_differing_only_by_case_keep_first_and_report_collision(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "help"
+    source.mkdir()
+    with zipfile.ZipFile(source / "hom.zip", "w") as archive:
+        archive.writestr("hou/Node.txt", "= hou.Node =\nCLASS\n")
+        archive.writestr("hou/node.txt", "= hou.node =\nFUNCTION\n")
+    issues: list[tuple[str, str, str | None]] = []
+
+    cached = cache_bookish_trees(
+        (source,),
+        tmp_path / "cache",
+        on_error=lambda kind, detail, document: issues.append((kind, detail, document)),
+    )
+
+    assert [item.relative_path for item in cached] == ["hom/hou/Node.txt"]
+    assert cached[0].cached_path.read_text(encoding="utf-8") == "= hou.Node =\nCLASS\n"
+    assert [(kind, document) for kind, _detail, document in issues] == [
+        ("docs_source_case_collision", "hom/hou/node.txt")
+    ]

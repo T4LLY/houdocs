@@ -34,13 +34,32 @@ def cache_bookish_trees(
     destination = destination.expanduser().resolve()
     destination.mkdir(parents=True, exist_ok=True)
     cached_by_relative: dict[str, CachedDocument] = {}
+    # Case-insensitive filesystems (Windows, default macOS) would map paths that
+    # differ only by case onto one cache file, so the first path wins everywhere.
+    relative_by_folded: dict[str, str] = {}
+
+    def is_case_collision(relative: str) -> bool:
+        existing = relative_by_folded.get(relative.casefold())
+        if existing is None:
+            return False
+        _report(
+            on_error,
+            "docs_source_case_collision",
+            f"Help path differs only by case from already cached {existing}; skipped.",
+            relative,
+        )
+        return True
+
+    def remember(document: CachedDocument) -> None:
+        cached_by_relative[document.relative_path] = document
+        relative_by_folded[document.relative_path.casefold()] = document.relative_path
 
     for source in resolved_sources:
         for source_path in sorted(source.rglob("*.txt")):
             if not source_path.is_file():
                 continue
             relative = source_path.relative_to(source).as_posix()
-            if relative in cached_by_relative:
+            if relative in cached_by_relative or is_case_collision(relative):
                 continue
             try:
                 data = source_path.read_bytes()
@@ -52,10 +71,12 @@ def cache_bookish_trees(
                     relative,
                 )
                 continue
-            cached_by_relative[relative] = _cache_bytes(
-                relative=relative,
-                data=data,
-                destination=destination,
+            remember(
+                _cache_bytes(
+                    relative=relative,
+                    data=data,
+                    destination=destination,
+                )
             )
 
         for archive_path in sorted(source.rglob("*.zip")):
@@ -69,7 +90,9 @@ def cache_bookish_trees(
                         if member_path is None:
                             continue
                         relative = PurePosixPath(prefix, member_path).as_posix()
-                        if relative in cached_by_relative:
+                        if relative in cached_by_relative or is_case_collision(
+                            relative
+                        ):
                             continue
                         try:
                             data = archive.read(member)
@@ -81,10 +104,12 @@ def cache_bookish_trees(
                                 relative,
                             )
                             continue
-                        cached_by_relative[relative] = _cache_bytes(
-                            relative=relative,
-                            data=data,
-                            destination=destination,
+                        remember(
+                            _cache_bytes(
+                                relative=relative,
+                                data=data,
+                                destination=destination,
+                            )
                         )
             except (OSError, zipfile.BadZipFile) as exc:
                 relative_archive = archive_path.relative_to(source).as_posix()

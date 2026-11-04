@@ -58,14 +58,26 @@ class VexRepository:
             ) from exc
 
     def get(self, function_name: str) -> VexDocumentRecord | None:
+        # An exact-case match wins; a case-insensitive fallback must be unique.
+        key = function_name.strip()
         with connect_readonly(self.database) as connection:
-            row = connection.execute(
-                "SELECT * FROM vex_documents WHERE lower(function_name) = lower(?)",
-                (function_name.strip(),),
-            ).fetchone()
-        if row is None:
+            rows = connection.execute(
+                """
+                SELECT * FROM vex_documents
+                WHERE lower(function_name) = lower(?)
+                ORDER BY function_name = ? DESC, function_name
+                """,
+                (key, key),
+            ).fetchall()
+        if not rows:
             return None
-        return self._record(row)
+        if len(rows) > 1 and str(rows[0]["function_name"]) != key:
+            raise HouDocsError(
+                "vex_document_ambiguous",
+                f"VEX function name is ambiguous by case: {key}",
+                choices=[str(row["function_name"]) for row in rows],
+            )
+        return self._record(rows[0])
 
     def all(self) -> list[VexDocumentRecord]:
         with connect_readonly(self.database) as connection:

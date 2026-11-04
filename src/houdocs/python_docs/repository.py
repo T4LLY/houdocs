@@ -49,14 +49,27 @@ class PythonRepository:
             ) from exc
 
     def get(self, symbol: str) -> PythonDocumentRecord | None:
+        # HOM has symbols that differ only by case (hou.node() vs hou.Node), so an
+        # exact-case match wins and a case-insensitive fallback must be unique.
+        key = symbol.strip()
         with connect_readonly(self.database) as connection:
-            row = connection.execute(
-                "SELECT * FROM python_documents WHERE lower(symbol) = lower(?)",
-                (symbol.strip(),),
-            ).fetchone()
-        if row is None:
+            rows = connection.execute(
+                """
+                SELECT * FROM python_documents
+                WHERE lower(symbol) = lower(?)
+                ORDER BY symbol = ? DESC, symbol
+                """,
+                (key, key),
+            ).fetchall()
+        if not rows:
             return None
-        return self._record(row)
+        if len(rows) > 1 and str(rows[0]["symbol"]) != key:
+            raise HouDocsError(
+                "hom_document_ambiguous",
+                f"HOM symbol is ambiguous by case: {key}",
+                choices=[str(row["symbol"]) for row in rows],
+            )
+        return self._record(rows[0])
 
     def all(self) -> list[PythonDocumentRecord]:
         with connect_readonly(self.database) as connection:

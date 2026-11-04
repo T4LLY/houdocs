@@ -652,3 +652,73 @@ def test_node_repository_rejects_invalid_serialized_metadata(tmp_path: Path) -> 
         repository.resolve("Sop/example")
 
     assert raised.value.error.code == "docs_database_error"
+
+
+def _case_collision_database(tmp_path: Path) -> Path:
+    from houdocs.python_docs.models import PythonDocumentRecord
+    from houdocs.vex_docs.models import VexDocumentRecord
+
+    database = tmp_path / "docs.db"
+    initialize_docs_database(database)
+    documents = DocumentRepository(database)
+    for document_id, path in (
+        ("node-fn", "hom/hou/node_.txt"),
+        ("node-cls", "hom/hou/Node.txt"),
+        ("vex-a", "vex/functions/Foo.txt"),
+        ("vex-b", "vex/functions/foo_.txt"),
+    ):
+        documents.insert_document(
+            Document(document_id, path, path, path.split("/", 1)[0], "22.0"), []
+        )
+    PythonRepository(database).insert_all(
+        [
+            PythonDocumentRecord("hou.node", "node-fn", None, None, "function", ()),
+            PythonDocumentRecord("hou.Node", "node-cls", None, None, "class", ()),
+        ]
+    )
+    VexRepository(database).insert_all(
+        [
+            VexDocumentRecord("Foo", "vex-a", (), (), None, (), None),
+            VexDocumentRecord("foo", "vex-b", (), (), None, (), None),
+        ]
+    )
+    return database
+
+
+def test_hom_lookup_prefers_exact_case_for_symbols_differing_by_case(
+    tmp_path: Path,
+) -> None:
+    repository = PythonRepository(_case_collision_database(tmp_path))
+
+    assert repository.get("hou.node").symbol == "hou.node"
+    assert repository.get("hou.Node").symbol == "hou.Node"
+    with pytest.raises(HouDocsError) as caught:
+        repository.get("HOU.NODE")
+    assert caught.value.error.code == "hom_document_ambiguous"
+    assert caught.value.error.choices == ("hou.Node", "hou.node")
+
+
+def test_hom_lookup_keeps_unique_case_insensitive_fallback(tmp_path: Path) -> None:
+    from houdocs.python_docs.models import PythonDocumentRecord
+
+    database = _case_collision_database(tmp_path)
+    DocumentRepository(database).insert_document(
+        Document("geo", "hom/hou/Geometry.txt", "hom/hou/Geometry.txt", "hom", "22.0"),
+        [],
+    )
+    repository = PythonRepository(database)
+    repository.insert_all(
+        [PythonDocumentRecord("hou.Geometry", "geo", None, None, "class", ())]
+    )
+
+    assert repository.get("hou.geometry").symbol == "hou.Geometry"
+
+
+def test_vex_lookup_prefers_exact_case(tmp_path: Path) -> None:
+    repository = VexRepository(_case_collision_database(tmp_path))
+
+    assert repository.get("foo").function_name == "foo"
+    assert repository.get("Foo").function_name == "Foo"
+    with pytest.raises(HouDocsError) as caught:
+        repository.get("FOO")
+    assert caught.value.error.code == "vex_document_ambiguous"
